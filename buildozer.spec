@@ -7,7 +7,7 @@ source.include_exts = py,png,jpg,kv,atlas,json,ttf
 version = 0.1
 
 # Tailored specifically for your imports (KivyMD + Requests + SSL)
-requirements = python3,kivy==2.3.0,kivymd==1.2.0,pillow,requests,urllib3,charset-normalizer,idna,certifi
+requirements = python3,kivy==2.3.0,kivymd==1.1.1,pillow,requests,urllib3,charset-normalizer,idna,certifi
 
 # Orientation & Fullscreen
 orientation = portrait
