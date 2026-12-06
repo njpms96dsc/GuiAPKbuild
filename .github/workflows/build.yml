@@ -55,11 +55,11 @@ jobs:
       - name: Save tiny error log on failure
         if: failure()
         run: |
-          tail -n 60 build.log > error_tail.txt || echo "No build.log found" > error_tail.txt
+          tail -n 200 build.log > error_tail.txt || echo "No build.log found" > error_tail.txt
           cat error_tail.txt
 
       - name: Upload error tail
-        if: failure()
+       if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: error-tail-log
