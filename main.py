@@ -1,0 +1,556 @@
+import json
+import os
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+import requests
+
+from kivy.clock import mainthread
+from kivy.lang import Builder
+from kivymd.app import MDApp
+from kivymd.uix.list import ThreeLineAvatarIconListItem, IconLeftWidget
+
+# ==============================================================================
+# 1. HARDCODED NSE SYMBOLS (Replace/Expand with your full watchlist)
+# ==============================================================================
+SYMBOLS = [
+    "ADANIENT.NS", "ADANIPORTS.NS", "APOLLOHOSP.NS", "ASIANPAINT.NS", "AXISBANK.NS", "BAJAJ-AUTO.NS", "BAJFINANCE.NS", "BAJAJFINSV.NS", "BEL.NS", "BHARTIARTL.NS","CIPLA.NS","COALINDIA.NS", "DRREDDY.NS", "EICHERMOT.NS", "ETERNAL.NS", "GRASIM.NS", "HCLTECH.NS", "HDFCBANK.NS", "HDFCLIFE.NS", "HINDALCO.NS","HINDUNILVR.NS", "ICICIBANK.NS", "ITC.NS", "INFY.NS", "INDIGO.NS", "JSWSTEEL.NS","JIOFIN.NS", "KOTAKBANK.NS", "LT.NS", "M&M.NS","MARUTI.NS","MAXHEALTHNS", "NTPC.NS", "NESTLEIND.NS", "ONGC.NS", "POWERGRID.NS", "RELIANCE.NS", "SBILIFE.NS", "SHRIRAMFIN.NS", "SBIN.NS", "SUNPHARMA.NS", "TCS.NS", 
+"TATACONSUM.NS", "TMPV.NS", "TATASTEEL.NS", "TECHM.NS", "TITAN.NS", "TRENT.NS", "ULTRACEMCO.NS", "WIPRO.NS"
+]
+
+# ==============================================================================
+# 2. TRIAL CONFIGURATION
+# ==============================================================================
+TRIAL_DAYS = 7
+TRIAL_API_URL = ""
+
+IST = timezone(timedelta(hours=5, minutes=30))
+YAHOO_CHART_BASES = [
+    "https://query1.finance.yahoo.com/v8/finance/chart",
+    "https://query2.finance.yahoo.com/v8/finance/chart",
+]
+
+# --- KV UI LAYOUT ---
+KV = """
+MDBoxLayout:
+    orientation: "vertical"
+    md_bg_color: app.theme_cls.bg_dark
+
+    MDTopAppBar:
+        title: "NSE Pro Screener"
+        elevation: 2
+        right_action_items: [["shield-check", lambda x: app.show_trial_info()]]
+
+    MDCard:
+        orientation: "vertical"
+        padding: "12dp"
+        spacing: "10dp"
+        size_hint_y: None
+        height: "155dp"
+        radius: [0, 0, 12, 12]
+
+        MDBoxLayout:
+            spacing: "8dp"
+            size_hint_y: None
+            height: "40dp"
+
+            MDRaisedButton:
+                id: btn_1m
+                text: "1m Scalp"
+                size_hint_x: 0.33
+                on_release: app.set_timeframe("5d", "1m", self)
+
+            MDRaisedButton:
+                id: btn_5m
+                text: "5m Intraday"
+                size_hint_x: 0.33
+                on_release: app.set_timeframe("5d", "5m", self)
+
+            MDRaisedButton:
+                id: btn_1d
+                text: "1d Swing"
+                md_bg_color: app.theme_cls.accent_color
+                size_hint_x: 0.33
+                on_release: app.set_timeframe("6mo", "1d", self)
+
+        MDBoxLayout:
+            spacing: "12dp"
+            size_hint_y: None
+            height: "44dp"
+
+            MDTextField:
+                id: vol_input
+                hint_text: "Min Vol (x)"
+                text: "1.2"
+                input_filter: "float"
+                size_hint_x: 0.35
+
+            MDBoxLayout:
+                size_hint_x: 0.65
+                spacing: "6dp"
+                MDLabel:
+                    text: "NiftyGate Filter:"
+                    halign: "right"
+                    font_style: "Caption"
+                MDSwitch:
+                    id: nifty_switch
+                    active: False
+                    pos_hint: {"center_y": .5}
+
+        MDRaisedButton:
+            id: scan_btn
+            text: "RUN SCREENER"
+            size_hint_x: 1
+            on_release: app.start_scan_thread()
+
+    MDBoxLayout:
+        id: nifty_banner
+        size_hint_y: None
+        height: "36dp"
+        padding: ["12dp", "4dp"]
+        md_bg_color: 0.15, 0.15, 0.15, 1
+
+        MDLabel:
+            id: nifty_label
+            text: "Nifty 50 Gate: Ready to scan"
+            font_style: "Caption"
+            bold: True
+            theme_text_color: "Custom"
+            text_color: 1, 1, 1, 1
+
+    MDBoxLayout:
+        size_hint_y: None
+        height: "28dp"
+        padding: ["12dp", "2dp"]
+        MDLabel:
+            id: status_label
+            text: "Select timeframe & tap Run Screener"
+            font_style: "Overline"
+
+    MDScrollView:
+        MDList:
+            id: results_list
+"""
+
+
+# ==============================================================================
+# 3. CORE MATH ENGINES
+# ==============================================================================
+def format_signal_time(ts, interval):
+    if interval == "1d" or ts is None:
+        return "Daily"
+    return datetime.fromtimestamp(ts, tz=IST).strftime("%H:%M")
+
+
+def calculate_ema(prices, period):
+    n = len(prices)
+    if n < period:
+        return [None] * n
+    ema = [None] * n
+    ema[period - 1] = sum(prices[:period]) / period
+    multiplier = 2.0 / (period + 1)
+    for i in range(period, n):
+        ema[i] = (prices[i] - ema[i - 1]) * multiplier + ema[i - 1]
+    return ema
+
+
+def calculate_bollinger_bands(prices, period=20, std_dev=2.0):
+    n = len(prices)
+    if n < period:
+        return [None] * n, [None] * n, [None] * n
+    upper, mid, lower = [None] * n, [None] * n, [None] * n
+    for i in range(period - 1, n):
+        window = prices[i - period + 1 : i + 1]
+        mean = sum(window) / period
+        sd = (sum((x - mean) ** 2 for x in window) / period) ** 0.5
+        mid[i], upper[i], lower[i] = mean, mean + (std_dev * sd), mean - (std_dev * sd)
+    return upper, mid, lower
+
+
+def calculate_dmi(highs, lows, closes, period=14):
+    n = len(closes)
+    if n <= period:
+        return [None] * n, [None] * n
+    tr_items, plus_dm_items, minus_dm_items = [], [], []
+    for i in range(1, n):
+        tr1 = highs[i] - lows[i]
+        tr2 = abs(highs[i] - closes[i - 1]) if closes[i - 1] is not None else 0
+        tr3 = abs(lows[i] - closes[i - 1]) if closes[i - 1] is not None else 0
+        tr_items.append(max(tr1, tr2, tr3))
+        up_move = highs[i] - highs[i - 1]
+        down_move = lows[i - 1] - lows[i]
+        plus_dm_items.append(up_move if (up_move > down_move and up_move > 0) else 0)
+        minus_dm_items.append(down_move if (down_move > up_move and down_move > 0) else 0)
+
+    smoothed_tr, smoothed_plus_dm, smoothed_minus_dm = [None] * n, [None] * n, [None] * n
+    smoothed_tr[period] = sum(tr_items[:period])
+    smoothed_plus_dm[period] = sum(plus_dm_items[:period])
+    smoothed_minus_dm[period] = sum(minus_dm_items[:period])
+
+    for i in range(period, len(tr_items)):
+        smoothed_tr[i + 1] = smoothed_tr[i] - (smoothed_tr[i] / period) + tr_items[i]
+        smoothed_plus_dm[i + 1] = smoothed_plus_dm[i] - (smoothed_plus_dm[i] / period) + plus_dm_items[i]
+        smoothed_minus_dm[i + 1] = smoothed_minus_dm[i] - (smoothed_minus_dm[i] / period) + minus_dm_items[i]
+
+    plus_di, minus_di = [None] * n, [None] * n
+    for i in range(period, n):
+        if smoothed_tr[i] and smoothed_tr[i] != 0:
+            plus_di[i] = 100 * (smoothed_plus_dm[i] / smoothed_tr[i])
+            minus_di[i] = 100 * (smoothed_minus_dm[i] / smoothed_tr[i])
+    return plus_di, minus_di
+
+
+def calculate_macd(prices, fast=12, slow=26, signal_period=9):
+    n = len(prices)
+    ema_fast = calculate_ema(prices, fast)
+    ema_slow = calculate_ema(prices, slow)
+    macd_line = [
+        (ema_fast[i] - ema_slow[i]) if (ema_fast[i] is not None and ema_slow[i] is not None) else None
+        for i in range(n)
+    ]
+    valid_macd = [x for x in macd_line if x is not None]
+    if len(valid_macd) < signal_period:
+        return macd_line, [None] * n, [None] * n
+    sig_valid = calculate_ema(valid_macd, signal_period)
+    signal_line, hist_line = [None] * n, [None] * n
+    start_idx = n - len(valid_macd)
+    for i, s_val in enumerate(sig_valid):
+        idx = start_idx + i
+        signal_line[idx] = s_val
+        if s_val is not None and macd_line[idx] is not None:
+            hist_line[idx] = macd_line[idx] - s_val
+    return macd_line, signal_line, hist_line
+
+
+def calculate_rsi(prices, period=14):
+    n = len(prices)
+    if n <= period:
+        return [None] * n
+    rsi = [None] * n
+    gains = [max(prices[i] - prices[i - 1], 0.0) for i in range(1, n)]
+    losses = [max(prices[i - 1] - prices[i], 0.0) for i in range(1, n)]
+    avg_gain = sum(gains[:period]) / period
+    avg_loss = sum(losses[:period]) / period
+    rsi[period] = 100.0 if avg_loss == 0 else 100.0 - (100.0 / (1.0 + (avg_gain / avg_loss)))
+    for i in range(period, len(gains)):
+        avg_gain = ((avg_gain * (period - 1)) + gains[i]) / period
+        avg_loss = ((avg_loss * (period - 1)) + losses[i]) / period
+        rsi[i + 1] = 100.0 if avg_loss == 0 else 100.0 - (100.0 / (1.0 + (avg_gain / avg_loss)))
+    return rsi
+
+
+# ==============================================================================
+# 4. KIVYMD APPLICATION & TRIAL GATE
+# ==============================================================================
+class NSEScreenerApp(MDApp):
+    def build(self):
+        self.theme_cls.theme_style = "Dark"
+        self.theme_cls.primary_palette = "Blue"
+        self.theme_cls.accent_palette = "Teal"
+        self.y_range = "6mo"
+        self.y_interval = "1d"
+        self.is_scanning = False
+        return Builder.load_string(KV)
+
+    def on_start(self):
+        valid, msg = self.verify_trial()
+        self.root.ids.status_label.text = msg
+        if not valid:
+            self.root.ids.scan_btn.disabled = True
+            self.root.ids.scan_btn.text = "TRIAL EXPIRED - CONTACT FOR LICENSE"
+
+    def verify_trial(self):
+        state_path = os.path.join(self.user_data_dir, ".sys_license.dat")
+        now = time.time()
+
+        if not os.path.exists(state_path):
+            device_id = str(uuid.uuid4())
+            data = {"device_id": device_id, "start": now, "last_run": now}
+            with open(state_path, "w") as f:
+                json.dump(data, f)
+        else:
+            try:
+                with open(state_path, "r") as f:
+                    data = json.load(f)
+            except Exception:
+                return False, "License file corrupted."
+
+        if TRIAL_API_URL:
+            try:
+                r = requests.post(TRIAL_API_URL, json={"device_id": data["device_id"]}, timeout=5)
+                res = r.json()
+                return res.get("valid", False), res.get("message", "Server verified.")
+            except Exception:
+                return False, "Internet required to verify license."
+
+        if now < data.get("last_run", now):
+            return False, "System clock tampering detected."
+
+        elapsed_days = (now - data["start"]) / 86400.0
+        if elapsed_days > TRIAL_DAYS:
+            return False, f"Trial expired ({TRIAL_DAYS} days limit reached)."
+
+        data["last_run"] = now
+        with open(state_path, "w") as f:
+            json.dump(data, f)
+
+        days_left = max(0, round(TRIAL_DAYS - elapsed_days, 1))
+        return True, f"Trial Active: {days_left} days left | ID: {data['device_id'][:8]}"
+
+    def show_trial_info(self):
+        _, msg = self.verify_trial()
+        self.root.ids.status_label.text = msg
+
+    def set_timeframe(self, y_range, y_interval, active_btn):
+        self.y_range = y_range
+        self.y_interval = y_interval
+        for btn_id in ["btn_1m", "btn_5m", "btn_1d"]:
+            btn = self.root.ids[btn_id]
+            btn.md_bg_color = self.theme_cls.primary_color
+        active_btn.md_bg_color = self.theme_cls.accent_color
+
+    def start_scan_thread(self):
+        if self.is_scanning:
+            return
+
+        valid, msg = self.verify_trial()
+        if not valid:
+            self.root.ids.status_label.text = msg
+            self.root.ids.scan_btn.disabled = True
+            return
+
+        self.is_scanning = True
+        self.root.ids.scan_btn.disabled = True
+        self.root.ids.scan_btn.text = "SCANNING..."
+        self.root.ids.results_list.clear_widgets()
+
+        try:
+            vol_mult = float(self.root.ids.vol_input.text or 1.2)
+        except ValueError:
+            vol_mult = 1.2
+
+        nifty_gate = self.root.ids.nifty_switch.active
+
+        threading.Thread(
+            target=self.run_screener,
+            args=(self.y_range, self.y_interval, vol_mult, nifty_gate),
+            daemon=True,
+        ).start()
+
+    @mainthread
+    def update_nifty_banner(self, text, bg_color):
+        self.root.ids.nifty_label.text = text
+        self.root.ids.nifty_banner.md_bg_color = bg_color
+
+    @mainthread
+    def update_status(self, text):
+        self.root.ids.status_label.text = text
+
+    @mainthread
+    def add_result_card(self, symbol, time_str, price, ema_tag, vol_ratio, setup_text, is_buy):
+        icon_name = "arrow-up-bold-circle" if is_buy else "arrow-down-bold-circle"
+        icon_color = (0.1, 0.85, 0.3, 1) if is_buy else (0.95, 0.25, 0.25, 1)
+
+        item = ThreeLineAvatarIconListItem(
+            text=f"{symbol} | ₹{price:.1f} ({time_str})",
+            secondary_text=setup_text,
+            tertiary_text=f"EMA: {ema_tag} | Vol Spike: {vol_ratio:.1f}x",
+        )
+        icon = IconLeftWidget(icon=icon_name, theme_text_color="Custom", text_color=icon_color)
+        item.add_widget(icon)
+        self.root.ids.results_list.add_widget(item)
+
+    @mainthread
+    def finish_scan(self, summary_text):
+        self.is_scanning = False
+        self.root.ids.scan_btn.disabled = False
+        self.root.ids.scan_btn.text = "RUN SCREENER"
+        self.root.ids.status_label.text = summary_text
+
+    def fetch_chart_json(self, session, symbol, y_range, y_interval):
+        for base in YAHOO_CHART_BASES:
+            url = f"{base}/{symbol}"
+            resp = session.get(
+                url,
+                params={"range": y_range, "interval": y_interval},
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+        return None
+
+    def run_screener(self, y_range, y_interval, vol_multiplier, nifty_gate):
+        session = requests.Session()
+        session.headers.update({
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/124.0.0.0 Safari/537.36"
+            ),
+            "Accept": "application/json,text/plain,*/*",
+        })
+
+        # --- NIFTY 50 GATE ---
+        nifty_regime = "GREEN"
+        nifty_pct_chg = 0.0
+        try:
+            n_payload = self.fetch_chart_json(session, "%5ENSEI", "6mo", "1d") or {}
+            n_results = n_payload.get("chart", {}).get("result") or []
+            n_res = n_results[0]
+            n_closes = [c for c in n_res["indicators"]["quote"][0]["close"] if c is not None]
+
+            if len(n_closes) >= 35:
+                n_cur, n_prev = n_closes[-1], n_closes[-2]
+                nifty_pct_chg = ((n_cur - n_prev) / n_prev) * 100
+                n_ema20 = calculate_ema(n_closes, 20)[-1]
+                n_macd, n_sig, n_hist = calculate_macd(n_closes)
+                n_rsi = calculate_rsi(n_closes, 14)[-1]
+
+                stretch_pct = ((n_cur - n_ema20) / n_ema20) * 100
+                macd_sell = (
+                    n_macd[-1] is not None
+                    and n_sig[-1] is not None
+                    and (n_macd[-1] < n_sig[-1])
+                )
+                recent_hist = [x for x in n_hist[-3:] if x is not None]
+                macd_fading = (
+                    len(recent_hist) == 3
+                    and (recent_hist[2] < recent_hist[1])
+                    and (recent_hist[1] < recent_hist[0])
+                )
+
+                if macd_sell or (n_ema20 is not None and n_cur < n_ema20):
+                    nifty_regime = "RED"
+                    self.update_nifty_banner(
+                        f"NIFTY RED: {n_cur:.1f} ({nifty_pct_chg:+.2f}%) | RSI {n_rsi:.1f}",
+                        (0.65, 0.1, 0.1, 1),
+                    )
+                elif (n_rsi is not None and n_rsi > 68) or stretch_pct > 3.5 or macd_fading:
+                    nifty_regime = "YELLOW"
+                    self.update_nifty_banner(
+                        f"NIFTY YELLOW: {n_cur:.1f} ({nifty_pct_chg:+.2f}%) | RSI {n_rsi:.1f}",
+                        (0.65, 0.5, 0.0, 1),
+                    )
+                else:
+                    nifty_regime = "GREEN"
+                    self.update_nifty_banner(
+                        f"NIFTY GREEN: {n_cur:.1f} ({nifty_pct_chg:+.2f}%) | RSI {n_rsi:.1f}",
+                        (0.1, 0.5, 0.2, 1),
+                    )
+        except Exception:
+            self.update_nifty_banner("Nifty 50 Gate: Unavailable (Running normal scan)", (0.25, 0.25, 0.25, 1))
+
+        # --- SYMBOL SCAN LOOP ---
+        total = len(SYMBOLS)
+        buy_count, sell_count, errors = 0, 0, 0
+        start_time = time.time()
+
+        for idx, sym in enumerate(SYMBOLS, 1):
+            short_sym = sym.replace(".NS", "")
+            self.update_status(f"Scanning [{idx}/{total}] {short_sym}...")
+
+            try:
+                payload = self.fetch_chart_json(session, sym, y_range, y_interval)
+                if not payload:
+                    errors += 1
+                    continue
+
+                results = payload.get("chart", {}).get("result")
+                if not results:
+                    errors += 1
+                    continue
+
+                timestamps = results[0].get("timestamp", [])
+                quote = results[0].get("indicators", {}).get("quote", [{}])[0]
+                valid_data = [
+                    (ts, h, l, c, v)
+                    for ts, h, l, c, v in zip(
+                        timestamps,
+                        quote.get("high", []),
+                        quote.get("low", []),
+                        quote.get("close", []),
+                        quote.get("volume", []),
+                    )
+                    if None not in (ts, h, l, c, v)
+                ]
+
+                if len(valid_data) < 25:
+                    continue
+
+                times, highs, lows, prices, vols = zip(*valid_data)
+                sig_time = format_signal_time(times[-1], y_interval)
+
+                lookback = min(20, len(vols) - 1)
+                avg_vol = sum(vols[-1 - lookback : -1]) / lookback
+                vol_ratio = (vols[-1] / avg_vol) if avg_vol > 0 else 0.0
+                if vol_multiplier > 0 and vol_ratio < vol_multiplier:
+                    continue
+
+                ema10 = calculate_ema(prices, 10)
+                ema21 = calculate_ema(prices, 21)
+                _, _, bb_low = calculate_bollinger_bands(prices, 20, 2.0)
+                plus_di, minus_di = calculate_dmi(highs, lows, prices, 14)
+
+                cur_p, prev_p = prices[-1], prices[-2]
+                cur_e10, cur_e21 = ema10[-1], ema21[-1]
+                cur_bb_l, prev_bb_l = bb_low[-1], bb_low[-2]
+                cur_plus, cur_minus = plus_di[-1], minus_di[-1]
+                prev_plus, prev_minus = plus_di[-2], minus_di[-2]
+
+                if None in (cur_e10, cur_e21, cur_bb_l, prev_bb_l, cur_plus, cur_minus, prev_plus, prev_minus):
+                    continue
+
+                stock_pct_chg = ((cur_p - prev_p) / prev_p) * 100
+                rs_diff = stock_pct_chg - nifty_pct_chg
+                allow_buy = True
+                if nifty_gate:
+                    if nifty_regime == "YELLOW" and (vol_ratio < max(vol_multiplier, 1.8) or rs_diff < 1.0):
+                        allow_buy = False
+                    elif nifty_regime == "RED" and (vol_ratio < max(vol_multiplier, 2.2) or rs_diff < 2.5):
+                        allow_buy = False
+
+                cmp_above_10 = cur_p > cur_e10
+                cmp_below_10 = cur_p < cur_e10
+                bull_ema = cmp_above_10 and (cur_e10 > cur_e21)
+                bear_ema = cmp_below_10 and (cur_e10 < cur_e21)
+                ema_tag = "UP 10>21" if bull_ema else ("DN 10<21" if bear_ema else "MIXED")
+
+                di_cross_up = (prev_plus <= prev_minus) and (cur_plus > cur_minus)
+                di_cross_dn = (prev_minus <= prev_plus) and (cur_minus > cur_plus)
+                di_state_bull = cur_plus > cur_minus
+                bb_snapback = (prev_p < prev_bb_l) and (cur_p > cur_bb_l)
+                ema_bounce = (lows[-1] <= cur_e21 or lows[-1] <= cur_e10) and cmp_above_10 and (cur_e10 > cur_e21)
+
+                if allow_buy and di_cross_up and cmp_above_10:
+                    if ema_bounce:
+                        setup_label = "BUY: DI Cross + 10/21 EMA Support"
+                    elif bull_ema:
+                        setup_label = "BUY: DI Cross (10>21 Aligned)"
+                    else:
+                        setup_label = "BUY: DI Cross (>10 EMA)"
+                    buy_count += 1
+                    self.add_result_card(short_sym, sig_time, cur_p, ema_tag, vol_ratio, setup_label, True)
+
+                elif allow_buy and bb_snapback and di_state_bull and cmp_above_10:
+                    buy_count += 1
+                    self.add_result_card(
+                        short_sym, sig_time, cur_p, ema_tag, vol_ratio, "BUY: Lower BB Snapback (>10 EMA)", True
+                    )
+
+                elif di_cross_dn and cmp_below_10:
+                    sell_count += 1
+                    self.add_result_card(
+                        short_sym, sig_time, cur_p, ema_tag, vol_ratio, "SELL: DI Cross Down (<10 EMA)", False
+                    )
+
+                time.sleep(0.05)
+            except Exception:
+                errors += 1
+
+        elapsed = time.time() - start_time
+        self.finish_scan(f"Done in {elapsed:.1f}s | BUY: {buy_count} | SELL: {sell_count} | Errors: {errors}")
+
+
+if __name__ == "__main__":
+    NSEScreenerApp().run()
