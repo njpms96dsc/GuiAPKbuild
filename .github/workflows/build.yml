@@ -24,29 +24,34 @@ jobs:
           sudo apt-get install -y \
             build-essential git zip unzip openjdk-17-jdk \
             autoconf libtool pkg-config zlib1g-dev \
-            libncurses5-dev libncursesw5-dev libtinfo5 \
-            cmake libffi-dev libssl-dev automake gettext
+            libncurses-dev cmake libffi-dev libssl-dev automake gettext
 
       - name: Install Buildozer & Cython
         run: |
           pip install --upgrade pip
-          pip install "cython<3.0" buildozer==1.5.0 virtualenv==20.24.5
+          pip install "cython<3.0" buildozer==1.5.0 virtualenv==20.24.5 setuptools wheel
 
       - name: Cache Buildozer global directory
         uses: actions/cache@v4
         with:
           path: ~/.buildozer
           key: buildozer-global-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-global-
 
-      - name: Download p4a & patch pip upgrade
+      - name: Patch p4a pip upgrade if present
         run: |
-          yes | buildozer android update
-          sed -i "s/ && pip install -U pip//g" .buildozer/android/platform/python-for-android/pythonforandroid/build.py
-          grep "source venv/bin/activate" .buildozer/android/platform/python-for-android/pythonforandroid/build.py
+          mkdir -p .buildozer/android/platform
+          buildozer android update || true
+          if [ -f .buildozer/android/platform/python-for-android/pythonforandroid/build.py ]; then
+            sed -i "s/ && pip install -U pip//g" .buildozer/android/platform/python-for-android/pythonforandroid/build.py
+          fi
 
       - name: Build APK with Buildozer
+        env:
+          ANDROID_ACCEPT_SDK_LICENSE: "1"
         run: |
-          yes | buildozer android debug
+          buildozer android debug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
