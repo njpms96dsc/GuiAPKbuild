@@ -55,7 +55,7 @@ jobs:
       - name: Save tiny error log on failure
         if: failure()
         run: |
-          tail -n 200 build.log > error_tail.txt || echo "No build.log found" > error_tail.txt
+          tail -n 150 build.log > error_tail.txt || echo "No build.log found" > error_tail.txt
           cat error_tail.txt
 
       - name: Upload error tail
