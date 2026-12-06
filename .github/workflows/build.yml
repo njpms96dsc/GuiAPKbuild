@@ -42,7 +42,7 @@ jobs:
         run: |
           (
             while [ ! -f .buildozer/android/platform/python-for-android/pythonforandroid/build.py ]; do sleep 2; done
-            sed -i 's/pip install -U pip/python -m pip install "pip<25"/g' .buildozer/android/platform/python-for-android/pythonforandroid/build.py
+            sed -i 's/pip install -U pip/python -m pip install 'pip<25'/g' .buildozer/android/platform/python-for-android/pythonforandroid/build.py
           ) &
           yes | buildozer android debug
 
