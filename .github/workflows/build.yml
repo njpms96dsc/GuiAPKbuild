@@ -39,21 +39,34 @@ jobs:
           restore-keys: |
             buildozer-global-
 
-      - name: Patch p4a pip upgrade if present
-        run: |
-          mkdir -p .buildozer/android/platform
-          buildozer android update || true
-          if [ -f .buildozer/android/platform/python-for-android/pythonforandroid/build.py ]; then
-            sed -i "s/ && pip install -U pip//g" .buildozer/android/platform/python-for-android/pythonforandroid/build.py
-          fi
-
-      - name: Build APK with Buildozer
+      - name: Run Buildozer (save output)
+        id: buildozer_step
         env:
           ANDROID_ACCEPT_SDK_LICENSE: "1"
         run: |
-          buildozer android debug
+          set -o pipefail
+          mkdir -p .buildozer/android/platform
+          buildozer android update 2>&1 | tee -a build.log
+          if [ -f .buildozer/android/platform/python-for-android/pythonforandroid/build.py ]; then
+            sed -i "s/ && pip install -U pip//g" .buildozer/android/platform/python-for-android/pythonforandroid/build.py
+          fi
+          buildozer android debug 2>&1 | tee -a build.log
+
+      - name: Save tiny error log on failure
+        if: failure()
+        run: |
+          tail -n 60 build.log > error_tail.txt || echo "No build.log found" > error_tail.txt
+          cat error_tail.txt
+
+      - name: Upload error tail
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: error-tail-log
+          path: error_tail.txt
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
