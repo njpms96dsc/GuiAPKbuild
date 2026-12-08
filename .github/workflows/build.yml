@@ -45,23 +45,22 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.buildozer
-          key: buildozer-global-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-v2-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-global-
-
-      - name: Pre-accept Android SDK licenses
-        run: |
-          mkdir -p ~/.buildozer/android/platform/android-sdk/licenses
-          if [ -d /usr/local/lib/android/sdk/licenses ]; then
-            cp -rn /usr/local/lib/android/sdk/licenses/* ~/.buildozer/android/platform/android-sdk/licenses/ || true
-          fi
+            buildozer-v2-
 
       - name: Download p4a & patch pip upgrade
         run: |
+          if [ -d ~/.buildozer/android/platform/android-sdk ] && [ ! -f ~/.buildozer/android/platform/android-sdk/tools/bin/sdkmanager ]; then
+            rm -rf ~/.buildozer/android/platform/android-sdk
+          fi
           buildozer android update 2>&1 | tee -a build.log
-          BUILD_PY=".buildozer/android/platform/python-for-android/pythonforandroid/build.py"
-          if [ -f "$BUILD_PY" ]; then
-            sed -i "s/ && pip install -U pip//g" "$BUILD_PY"
+          P4A_DIR=".buildozer/android/platform/python-for-android"
+          if [ -d "$P4A_DIR" ]; then
+            git -C "$P4A_DIR" checkout -B v2024.01.21
+            if [ -f "$P4A_DIR/pythonforandroid/build.py" ]; then
+              sed -i "s/ && pip install -U pip//g" "$P4A_DIR/pythonforandroid/build.py"
+            fi
           fi
 
       - name: Build APK with Buildozer
@@ -78,14 +77,14 @@ jobs:
               sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' build.log > clean.log
               echo "### Key Error Lines"
               echo '```text'
-              grep -iE "error:|exception|traceback|fatal|failed|killed|command failed|no such file" clean.log | tail -n 35 || echo "No matching keyword lines found."
+              grep -iE "error:|exception|traceback|fatal|failed|killed|command failed|no such file|does not exist" clean.log | tail -n 35 || echo "No matching keyword lines found."
               echo '```'
               echo "### Last 50 Lines"
               echo '```text'
               tail -n 50 clean.log
               echo '```'
             else
-              echo "Failed before buildozer started (check which red step failed above)."
+              echo "Failed before buildozer started."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
