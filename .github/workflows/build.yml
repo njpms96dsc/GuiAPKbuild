@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -64,6 +67,7 @@ jobs:
       - name: Build APK with Buildozer
         run: |
           buildozer -v android debug 2>&1 | tee -a build.log
+          ls -lh bin/*.apk
 
       - name: Show Error Summary on Phone (if failed)
         if: failure()
@@ -85,8 +89,22 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload APK
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
           path: bin/*.apk
+          if-no-files-found: error
+
+      - name: Publish APK to Releases (Direct Phone Download)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest-apk --cleanup-tag --yes 2>/dev/null || true
+          gh release create latest-apk bin/*.apk \
+            --title "Latest Debug APK" \
+            --notes "Direct APK download (no unzip needed)."
+          {
+            echo "## APK Ready!"
+            echo "Direct download: https://github.com/${{ github.repository }}/releases/tag/latest-apk"
+          } >> "$GITHUB_STEP_SUMMARY"
