@@ -15,8 +15,16 @@ from kivymd.uix.list import ThreeLineAvatarIconListItem, IconLeftWidget
 # 1. HARDCODED NSE SYMBOLS (Replace/Expand with your full watchlist)
 # ==============================================================================
 SYMBOLS = [
-    "ADANIENT.NS", "ADANIPORTS.NS", "APOLLOHOSP.NS", "ASIANPAINT.NS", "AXISBANK.NS", "BAJAJ-AUTO.NS", "BAJFINANCE.NS", "BAJAJFINSV.NS", "BEL.NS", "BHARTIARTL.NS","CIPLA.NS","COALINDIA.NS", "DRREDDY.NS", "EICHERMOT.NS", "ETERNAL.NS", "GRASIM.NS", "HCLTECH.NS", "HDFCBANK.NS", "HDFCLIFE.NS", "HINDALCO.NS","HINDUNILVR.NS", "ICICIBANK.NS", "ITC.NS", "INFY.NS", "INDIGO.NS", "JSWSTEEL.NS","JIOFIN.NS", "KOTAKBANK.NS", "LT.NS", "M&M.NS","MARUTI.NS","MAXHEALTH.NS", "NTPC.NS", "NESTLEIND.NS", "ONGC.NS", "POWERGRID.NS", "RELIANCE.NS", "SBILIFE.NS", "SHRIRAMFIN.NS", "SBIN.NS", "SUNPHARMA.NS", "TCS.NS", 
-"TATACONSUM.NS", "TMPV.NS", "TATASTEEL.NS", "TECHM.NS", "TITAN.NS", "TRENT.NS", "ULTRACEMCO.NS", "WIPRO.NS"
+    "ADANIENT.NS", "ADANIPORTS.NS", "APOLLOHOSP.NS", "ASIANPAINT.NS", "AXISBANK.NS",
+    "BAJAJ-AUTO.NS", "BAJFINANCE.NS", "BAJAJFINSV.NS", "BEL.NS", "BHARTIARTL.NS",
+    "CIPLA.NS", "COALINDIA.NS", "DRREDDY.NS", "EICHERMOT.NS", "ETERNAL.NS",
+    "GRASIM.NS", "HCLTECH.NS", "HDFCBANK.NS", "HDFCLIFE.NS", "HINDALCO.NS",
+    "HINDUNILVR.NS", "ICICIBANK.NS", "ITC.NS", "INFY.NS", "INDIGO.NS",
+    "JSWSTEEL.NS", "JIOFIN.NS", "KOTAKBANK.NS", "LT.NS", "M&M.NS",
+    "MARUTI.NS", "MAXHEALTH.NS", "NTPC.NS", "NESTLEIND.NS", "ONGC.NS",
+    "POWERGRID.NS", "RELIANCE.NS", "SBILIFE.NS", "SHRIRAMFIN.NS", "SBIN.NS",
+    "SUNPHARMA.NS", "TCS.NS", "TATACONSUM.NS", "TMPV.NS", "TATASTEEL.NS",
+    "TECHM.NS", "TITAN.NS", "TRENT.NS", "ULTRACEMCO.NS", "WIPRO.NS",
 ]
 
 # ==============================================================================
@@ -47,7 +55,7 @@ MDBoxLayout:
         padding: "12dp"
         spacing: "10dp"
         size_hint_y: None
-        height: "155dp"
+        height: "172dp"
         radius: [0, 0, 12, 12]
 
         MDBoxLayout:
@@ -77,7 +85,7 @@ MDBoxLayout:
         MDBoxLayout:
             spacing: "12dp"
             size_hint_y: None
-            height: "44dp"
+            height: "48dp"
 
             MDTextField:
                 id: vol_input
@@ -85,6 +93,7 @@ MDBoxLayout:
                 text: "1.2"
                 input_filter: "float"
                 size_hint_x: 0.35
+                pos_hint: {"center_y": .5}
 
             MDBoxLayout:
                 size_hint_x: 0.65
@@ -261,6 +270,7 @@ class NSEScreenerApp(MDApp):
             self.root.ids.scan_btn.text = "TRIAL EXPIRED - CONTACT FOR LICENSE"
 
     def verify_trial(self):
+        os.makedirs(self.user_data_dir, exist_ok=True)
         state_path = os.path.join(self.user_data_dir, ".sys_license.dat")
         now = time.time()
 
@@ -353,11 +363,11 @@ class NSEScreenerApp(MDApp):
         icon_color = (0.1, 0.85, 0.3, 1) if is_buy else (0.95, 0.25, 0.25, 1)
 
         item = ThreeLineAvatarIconListItem(
-            text=f"{symbol} | ₹{price:.1f} ({time_str})",
+            text=f"{symbol} | Rs.{price:.1f} ({time_str})",
             secondary_text=setup_text,
             tertiary_text=f"EMA: {ema_tag} | Vol Spike: {vol_ratio:.1f}x",
         )
-        icon = IconLeftWidget(icon=icon_name, theme_text_color="Custom", text_color=icon_color)
+        icon = IconLeftWidget(icon=icon_name, theme_icon_color="Custom", icon_color=icon_color)
         item.add_widget(icon)
         self.root.ids.results_list.add_widget(item)
 
@@ -371,13 +381,16 @@ class NSEScreenerApp(MDApp):
     def fetch_chart_json(self, session, symbol, y_range, y_interval):
         for base in YAHOO_CHART_BASES:
             url = f"{base}/{symbol}"
-            resp = session.get(
-                url,
-                params={"range": y_range, "interval": y_interval},
-                timeout=10,
-            )
-            if resp.status_code == 200:
-                return resp.json()
+            try:
+                resp = session.get(
+                    url,
+                    params={"range": y_range, "interval": y_interval},
+                    timeout=10,
+                )
+                if resp.status_code == 200:
+                    return resp.json()
+            except requests.RequestException:
+                continue
         return None
 
     def run_screener(self, y_range, y_interval, vol_multiplier, nifty_gate):
@@ -402,12 +415,12 @@ class NSEScreenerApp(MDApp):
 
             if len(n_closes) >= 35:
                 n_cur, n_prev = n_closes[-1], n_closes[-2]
-                nifty_pct_chg = ((n_cur - n_prev) / n_prev) * 100
+                nifty_pct_chg = ((n_cur - n_prev) / n_prev) * 100 if n_prev else 0.0
                 n_ema20 = calculate_ema(n_closes, 20)[-1]
                 n_macd, n_sig, n_hist = calculate_macd(n_closes)
                 n_rsi = calculate_rsi(n_closes, 14)[-1]
 
-                stretch_pct = ((n_cur - n_ema20) / n_ema20) * 100
+                stretch_pct = ((n_cur - n_ema20) / n_ema20) * 100 if n_ema20 else 0.0
                 macd_sell = (
                     n_macd[-1] is not None
                     and n_sig[-1] is not None
@@ -501,7 +514,7 @@ class NSEScreenerApp(MDApp):
                 if None in (cur_e10, cur_e21, cur_bb_l, prev_bb_l, cur_plus, cur_minus, prev_plus, prev_minus):
                     continue
 
-                stock_pct_chg = ((cur_p - prev_p) / prev_p) * 100
+                stock_pct_chg = ((cur_p - prev_p) / prev_p) * 100 if prev_p else 0.0
                 rs_diff = stock_pct_chg - nifty_pct_chg
                 allow_buy = True
                 if nifty_gate:
