@@ -6,8 +6,10 @@ import uuid
 from datetime import datetime, timedelta, timezone
 import requests
 
-from kivy.clock import mainthread
+from kivy.clock import Clock, mainthread
 from kivy.lang import Builder
+from kivy.metrics import dp
+from kivy.utils import platform
 from kivymd.app import MDApp
 from kivymd.uix.list import ThreeLineAvatarIconListItem, IconLeftWidget
 
@@ -262,7 +264,42 @@ class NSEScreenerApp(MDApp):
         self.is_scanning = False
         return Builder.load_string(KV)
 
+    def apply_safe_insets(self, *args):
+        if platform != "android":
+            return
+        try:
+            from jnius import autoclass
+
+            BuildVersion = autoclass("android.os.Build$VERSION")
+            if BuildVersion.SDK_INT < 35:
+                return
+
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            activity = PythonActivity.mActivity
+            insets = activity.getWindow().getDecorView().getRootWindowInsets()
+            if insets is not None:
+                WindowInsetsType = autoclass("android.view.WindowInsets$Type")
+                top_insets = insets.getInsets(
+                    WindowInsetsType.statusBars() | WindowInsetsType.displayCutout()
+                )
+                nav_insets = insets.getInsets(WindowInsetsType.navigationBars())
+                self.root.padding = [
+                    top_insets.left,
+                    top_insets.top,
+                    top_insets.right,
+                    nav_insets.bottom,
+                ]
+                return
+        except Exception:
+            pass
+
+        self.root.padding = [0, dp(38), 0, dp(16)]
+
     def on_start(self):
+        self.apply_safe_insets()
+        Clock.schedule_once(self.apply_safe_insets, 0.3)
+        Clock.schedule_once(self.apply_safe_insets, 1.0)
+
         valid, msg = self.verify_trial()
         self.root.ids.status_label.text = msg
         if not valid:
