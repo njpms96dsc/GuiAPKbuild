@@ -55,7 +55,7 @@ jobs:
 
       - name: Download p4a & patch pip upgrade
         run: |
-          buildozer android update
+          buildozer android update 2>&1 | tee -a build.log
           BUILD_PY=".buildozer/android/platform/python-for-android/pythonforandroid/build.py"
           if [ -f "$BUILD_PY" ]; then
             sed -i "s/ && pip install -U pip//g" "$BUILD_PY"
@@ -63,7 +63,27 @@ jobs:
 
       - name: Build APK with Buildozer
         run: |
-          buildozer -v android debug
+          buildozer -v android debug 2>&1 | tee -a build.log
+
+      - name: Show Error Summary on Phone (if failed)
+        if: failure()
+        run: |
+          {
+            echo "## Build Failed - Error Summary"
+            if [ -f build.log ]; then
+              sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' build.log > clean.log
+              echo "### Key Error Lines"
+              echo '```text'
+              grep -iE "error:|exception|traceback|fatal|failed|killed|command failed|no such file" clean.log | tail -n 35 || echo "No matching keyword lines found."
+              echo '```'
+              echo "### Last 50 Lines"
+              echo '```text'
+              tail -n 50 clean.log
+              echo '```'
+            else
+              echo "Failed before buildozer started (check which red step failed above)."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
