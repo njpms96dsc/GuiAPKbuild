@@ -13,23 +13,30 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.10
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
-          python-version: '3.10'
+          python-version: '3.11'
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
 
       - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential git zip unzip openjdk-17-jdk \
-            autoconf libtool pkg-config zlib1g-dev \
-            libncurses-dev cmake libffi-dev libssl-dev automake gettext
+            build-essential git zip unzip \
+            autoconf automake autopoint gettext libtool pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 \
+            cmake libffi-dev libssl-dev lld patch
 
       - name: Install Buildozer & Cython
         run: |
-          pip install --upgrade pip
-          pip install "cython<3.0" buildozer==1.5.0 virtualenv==20.24.5 setuptools wheel
+          python -m pip install --upgrade "pip<25"
+          pip install "cython==0.29.36" buildozer==1.5.0 virtualenv==20.24.5
 
       - name: Cache Buildozer global directory
         uses: actions/cache@v4
@@ -39,34 +46,26 @@ jobs:
           restore-keys: |
             buildozer-global-
 
-      - name: Run Buildozer (save output)
-        id: buildozer_step
-        env:
-          ANDROID_ACCEPT_SDK_LICENSE: "1"
+      - name: Pre-accept Android SDK licenses
         run: |
-          set -o pipefail
-          mkdir -p .buildozer/android/platform
-          buildozer android update 2>&1 | tee -a build.log
-          if [ -f .buildozer/android/platform/python-for-android/pythonforandroid/build.py ]; then
-            sed -i "s/ && pip install -U pip//g" .buildozer/android/platform/python-for-android/pythonforandroid/build.py
+          mkdir -p ~/.buildozer/android/platform/android-sdk/licenses
+          if [ -d /usr/local/lib/android/sdk/licenses ]; then
+            cp -rn /usr/local/lib/android/sdk/licenses/* ~/.buildozer/android/platform/android-sdk/licenses/ || true
           fi
-          buildozer android debug 2>&1 | tee -a build.log
 
-      - name: Save tiny error log on failure
-        if: failure()
+      - name: Download p4a & patch pip upgrade
         run: |
-          tail -n 150 build.log > error_tail.txt || echo "No build.log found" > error_tail.txt
-          cat error_tail.txt
+          buildozer android update
+          BUILD_PY=".buildozer/android/platform/python-for-android/pythonforandroid/build.py"
+          if [ -f "$BUILD_PY" ]; then
+            sed -i "s/ && pip install -U pip//g" "$BUILD_PY"
+          fi
 
-      - name: Upload error tail
-       if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: error-tail-log
-          path: error_tail.txt
+      - name: Build APK with Buildozer
+        run: |
+          buildozer -v android debug
 
       - name: Upload APK
-        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
