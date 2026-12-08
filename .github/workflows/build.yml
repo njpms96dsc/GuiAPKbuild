@@ -10,16 +10,16 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.12
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.11'
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -29,63 +29,52 @@ jobs:
 
       - name: Install system dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            build-essential git zip unzip \
-            autoconf automake autopoint gettext libtool pkg-config \
-            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 \
-            cmake libffi-dev libssl-dev lld patch meson ninja-build
+          {
+            sudo apt-get update
+            sudo apt-get install -y \
+              build-essential git zip unzip \
+              autoconf automake autopoint gettext libtool pkg-config \
+              zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo5 \
+              cmake libffi-dev libssl-dev lld patch
+          } 2>&1 | tee -a build.log
 
       - name: Install Buildozer & Cython
         run: |
-          python -m pip install --upgrade "pip<25"
-          pip install "cython==0.29.36" buildozer==1.6.0 virtualenv setuptools
+          {
+            python -m pip install --upgrade "pip<25"
+            pip install "cython==0.29.36" buildozer==1.5.0 virtualenv==20.24.5
+          } 2>&1 | tee -a build.log
 
       - name: Cache Buildozer global directory
         uses: actions/cache@v4
         with:
           path: ~/.buildozer
-          key: buildozer-api36-v3-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-api35-v1-${{ hashFiles('buildozer.spec') }}
           restore-keys: |
-            buildozer-api36-v3-
+            buildozer-api35-v1-
 
-      - name: Download p4a & prepare SDK
+      - name: Download p4a & patch pip upgrade
         run: |
-          if [ -d ~/.buildozer/android/platform/android-sdk ] \
-             && [ ! -f ~/.buildozer/android/platform/android-sdk/tools/bin/sdkmanager ] \
-             && [ ! -f ~/.buildozer/android/platform/android-sdk/cmdline-tools/latest/bin/sdkmanager ]; then
-            rm -rf ~/.buildozer/android/platform/android-sdk
-          fi
-          buildozer android update 2>&1 | tee -a build.log
-          BUILD_PY=".buildozer/android/platform/python-for-android/pythonforandroid/build.py"
-          if [ -f "$BUILD_PY" ]; then
-            sed -i "s/ && pip install -U pip//g" "$BUILD_PY"
-          fi
+          {
+            if [ -d ~/.buildozer/android/platform/android-sdk ] && [ ! -f ~/.buildozer/android/platform/android-sdk/tools/bin/sdkmanager ]; then
+              rm -rf ~/.buildozer/android/platform/android-sdk
+            fi
+            buildozer android update
+            P4A_DIR=".buildozer/android/platform/python-for-android"
+            if [ -d "$P4A_DIR" ]; then
+              git -C "$P4A_DIR" checkout -B v2024.01.21
+              if [ -f "$P4A_DIR/pythonforandroid/build.py" ]; then
+                sed -i "s/ && pip install -U pip//g" "$P4A_DIR/pythonforandroid/build.py"
+              fi
+            fi
+          } 2>&1 | tee -a build.log
 
       - name: Build APK with Buildozer
         run: |
-          buildozer -v android debug 2>&1 | tee -a build.log
-          ls -lh bin/*.apk
-
-      - name: Show Error Summary on Phone (if failed)
-        if: failure()
-        run: |
           {
-            echo "## Build Failed - Error Summary"
-            if [ -f build.log ]; then
-              sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' build.log > clean.log
-              echo "### Key Error Lines"
-              echo '```text'
-              grep -iE "error:|exception|traceback|fatal|failed|killed|command failed|no such file|does not exist" clean.log | tail -n 35 || echo "No matching keyword lines found."
-              echo '```'
-              echo "### Last 50 Lines"
-              echo '```text'
-              tail -n 50 clean.log
-              echo '```'
-            else
-              echo "Failed before buildozer started."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+            buildozer -v android debug
+            ls -lh bin/*.apk
+          } 2>&1 | tee -a build.log
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -98,11 +87,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete latest-apk --cleanup-tag --yes 2>/dev/null || true
-          gh release create latest-apk bin/*.apk \
-            --title "Latest Debug APK" \
-            --notes "Direct APK download (API 36, no unzip needed)."
+          {
+            gh release delete latest-apk --cleanup-tag --yes 2>/dev/null || true
+            gh release create latest-apk bin/*.apk \
+              --title "Latest Debug APK" \
+              --notes "Direct APK download (API 35, no unzip needed)."
+          } 2>&1 | tee -a build.log
           {
             echo "## APK Ready!"
             echo "Direct download: https://github.com/${{ github.repository }}/releases/tag/latest-apk"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show Error Summary on Phone (if failed)
+        if: failure()
+        run: |
+          {
+            echo "## Build Failed - Error Summary"
+            if [ -f build.log ]; then
+              sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' build.log > clean.log
+              echo "### Key Error Lines"
+              echo '```text'
+              grep -iE "error:|exception|traceback|fatal|failed|killed|command failed|no such file|does not exist|unable to locate" clean.log | tail -n 35 || echo "No matching keyword lines found."
+              echo '```'
+              echo "### Last 50 Lines"
+              echo '```text'
+              tail -n 50 clean.log
+              echo '```'
+            else
+              echo "build.log was not created."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
