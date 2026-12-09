@@ -49,9 +49,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.buildozer
-          key: buildozer-api35-v1-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-api35-v2-${{ hashFiles('buildozer.spec', 'recipes/**') }}
           restore-keys: |
-            buildozer-api35-v1-
+            buildozer-api35-v2-
 
       - name: Download p4a & patch pip upgrade
         run: |
