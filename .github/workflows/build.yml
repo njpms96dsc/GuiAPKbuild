@@ -29,6 +29,7 @@ jobs:
 
       - name: Install system dependencies
         run: |
+          set -o pipefail
           {
             sudo apt-get update
             sudo apt-get install -y \
@@ -40,6 +41,7 @@ jobs:
 
       - name: Install Buildozer & Cython
         run: |
+          set -o pipefail
           {
             python -m pip install --upgrade "pip<25"
             pip install "cython==0.29.36" buildozer==1.5.0 virtualenv==20.24.5
@@ -55,6 +57,7 @@ jobs:
 
       - name: Download p4a & patch pip upgrade
         run: |
+          set -o pipefail
           {
             if [ -d ~/.buildozer/android/platform/android-sdk ] && [ ! -f ~/.buildozer/android/platform/android-sdk/tools/bin/sdkmanager ]; then
               rm -rf ~/.buildozer/android/platform/android-sdk
@@ -71,6 +74,7 @@ jobs:
 
       - name: Build APK with Buildozer
         run: |
+          set -o pipefail
           {
             buildozer -v android debug
             ls -lh bin/*.apk
@@ -87,6 +91,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -o pipefail
           {
             gh release delete latest-apk --cleanup-tag --yes 2>/dev/null || true
             gh release create latest-apk bin/*.apk \
@@ -107,11 +112,11 @@ jobs:
               sed -E 's/\x1b\[[0-9;]*[a-zA-Z]//g' build.log > clean.log
               echo "### Key Error Lines"
               echo '```text'
-              grep -iE "error:|exception|traceback|fatal|failed|killed|command failed|no such file|does not exist|unable to locate" clean.log | tail -n 35 || echo "No matching keyword lines found."
+              grep -iE "error:|exception|traceback|fatal|failed|killed|command failed|no such file|does not exist|unable to locate|cython|recipe|screener_core" clean.log | tail -n 45 || echo "No matching keyword lines found."
               echo '```'
-              echo "### Last 50 Lines"
+              echo "### Last 60 Lines"
               echo '```text'
-              tail -n 50 clean.log
+              tail -n 60 clean.log
               echo '```'
             else
               echo "build.log was not created."
