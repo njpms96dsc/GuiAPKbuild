@@ -3,10 +3,10 @@ title = NSE Pro Screener
 package.name = nsescreener
 package.domain = org.test
 source.dir = .
-source.include_exts = py,png,jpg,kv,atlas,json,ttf
+source.include_exts = py,pyx,png,jpg,kv,atlas,json,ttf
 version = 0.2
 
-requirements = python3,kivy==2.3.0,kivymd==1.1.1,pillow,openssl,requests,urllib3,charset-normalizer==2.1.1,idna,certifi
+requirements = python3,cython,kivy==2.3.0,kivymd==1.1.1,pillow,openssl,requests,urllib3,charset-normalizer==2.1.1,idna,certifi
 
 orientation = portrait
 fullscreen = 0
