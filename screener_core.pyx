@@ -1,3 +1,4 @@
+# cython: language_level=3
 import json
 import os
 import threading
@@ -13,6 +14,7 @@ from kivy.metrics import dp
 from kivy.utils import platform
 from kivymd.app import MDApp
 from kivymd.uix.list import ThreeLineAvatarIconListItem, IconLeftWidget
+from kivymd.uix.toolbar import MDTopAppBar
 
 # ==============================================================================
 # 1. CHANGEABLE EXPIRY DATE & ACCESS CONFIG (EDIT AT TOP OF FILE)
@@ -309,7 +311,6 @@ def calculate_rsi(prices, period=14):
 
 
 def compute_intraday_pct_change(times, prices):
-    """Compare latest closed bar against today's first bar in IST; fallback to prior bar."""
     if len(prices) < 2:
         return 0.0
     latest_dt = datetime.fromtimestamp(times[-1], tz=IST)
@@ -378,7 +379,6 @@ class NSEScreenerApp(MDApp):
             self.root.ids.scan_btn.text = "ACCESS EXPIRED"
 
     def check_configured_expiry(self):
-        """Check EXPIRY_DATE_STR against online HTTP Date header in IST."""
         if not EXPIRY_DATE_STR or not EXPIRY_DATE_STR.strip():
             return True, None
         try:
@@ -390,7 +390,6 @@ class NSEScreenerApp(MDApp):
             exp_date.year, exp_date.month, exp_date.day, 23, 59, 59, tzinfo=IST
         )
 
-        # Fetch real date from Google's HTTP response header
         try:
             from email.utils import parsedate_to_datetime
             resp = requests.head("https://google.com", timeout=5)
@@ -578,7 +577,6 @@ class NSEScreenerApp(MDApp):
             )
             if None not in (ts, h, l, c, v)
         ]
-        # Drop potentially still-forming last candle on intraday intervals
         if y_interval in ("1m", "5m") and len(bars) > 26:
             bars = bars[:-1]
         return bars
@@ -594,7 +592,6 @@ class NSEScreenerApp(MDApp):
             "Accept": "application/json,text/plain,*/*",
         })
 
-        # --- NIFTY 50 GATE (Defaults to UNKNOWN if unavailable) ---
         nifty_regime = "UNKNOWN"
         nifty_pct_chg = 0.0
         try:
@@ -661,7 +658,6 @@ class NSEScreenerApp(MDApp):
                 "Nifty 50 Gate: Unavailable (Neutral)", (0.25, 0.25, 0.25, 1)
             )
 
-        # --- SYMBOL SCAN LOOP ---
         total = len(SYMBOLS)
         buy_count, sell_count, errors = 0, 0, 0
         last_err_msg = ""
