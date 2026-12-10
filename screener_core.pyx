@@ -19,16 +19,12 @@ from kivymd.uix.toolbar import MDTopAppBar
 # ==============================================================================
 # 1. CHANGEABLE EXPIRY DATE & ACCESS CONFIG (EDIT AT TOP OF FILE)
 # ==============================================================================
-# Format: "YYYY-MM-DD" (expires at 23:59:59 IST on this date).
-# Set to "" (empty string) to disable date expiry.
 EXPIRY_DATE_STR = "2026-12-31"
-
-# Optional server verification URL (leave "" for local date + trial mode)
 TRIAL_API_URL = ""
 TRIAL_DAYS = 7
 
 # ==============================================================================
-# 2. HARDCODED NSE SYMBOLS (Replace/Expand with your full watchlist)
+# 2. HARDCODED NSE SYMBOLS
 # ==============================================================================
 SYMBOLS = [
     "ADANIENT.NS", "ADANIPORTS.NS", "APOLLOHOSP.NS", "ASIANPAINT.NS", "AXISBANK.NS",
@@ -51,7 +47,6 @@ YAHOO_CHART_BASES = [
     "https://query2.finance.yahoo.com/v8/finance/chart",
 ]
 
-# --- KV UI LAYOUT ---
 KV = """
 MDBoxLayout:
     orientation: "vertical"
@@ -70,7 +65,6 @@ MDBoxLayout:
         height: "256dp"
         radius: [0, 0, 12, 12]
 
-        # Row 1: Timeframe Selector
         MDBoxLayout:
             spacing: "8dp"
             size_hint_y: None
@@ -95,7 +89,6 @@ MDBoxLayout:
                 size_hint_x: 0.33
                 on_release: app.set_timeframe("6mo", "1d", self)
 
-        # Row 2: 5 Volume Presets (0x = Zero Vol Spike filter)
         MDBoxLayout:
             spacing: "6dp"
             size_hint_y: None
@@ -136,7 +129,6 @@ MDBoxLayout:
                 font_size: "12sp"
                 on_release: app.set_vol_preset("3.0", self)
 
-        # Row 3: Custom Vol Multiplier + NiftyGate Switch
         MDBoxLayout:
             spacing: "12dp"
             size_hint_y: None
@@ -167,7 +159,6 @@ MDBoxLayout:
                     active: False
                     pos_hint: {"center_y": .5}
 
-        # Row 4: Run Button
         MDRaisedButton:
             id: scan_btn
             text: "RUN SCREENER"
@@ -320,6 +311,46 @@ def compute_intraday_pct_change(times, prices):
     ]
     base_price = same_day_prices[0] if len(same_day_prices) >= 2 else prices[-2]
     return ((prices[-1] - base_price) / base_price) * 100.0 if base_price else 0.0
+
+
+def _bb_mid_cross_up_at(prices, bb_mid, idx):
+    if idx < 1:
+        return False
+    p_prev, p_cur = prices[idx - 1], prices[idx]
+    m_prev, m_cur = bb_mid[idx - 1], bb_mid[idx]
+    if None in (p_prev, p_cur, m_prev, m_cur):
+        return False
+    return (p_prev <= m_prev) and (p_cur > m_cur)
+
+
+def _bb_mid_cross_dn_at(prices, bb_mid, idx):
+    if idx < 1:
+        return False
+    p_prev, p_cur = prices[idx - 1], prices[idx]
+    m_prev, m_cur = bb_mid[idx - 1], bb_mid[idx]
+    if None in (p_prev, p_cur, m_prev, m_cur):
+        return False
+    return (p_prev >= m_prev) and (p_cur < m_cur)
+
+
+def _di_cross_up_at(plus_di, minus_di, idx):
+    if idx < 1:
+        return False
+    pp, mp = plus_di[idx - 1], minus_di[idx - 1]
+    pc, mc = plus_di[idx], minus_di[idx]
+    if None in (pp, mp, pc, mc):
+        return False
+    return (pp <= mp) and (pc > mc)
+
+
+def _di_cross_dn_at(plus_di, minus_di, idx):
+    if idx < 1:
+        return False
+    pp, mp = plus_di[idx - 1], minus_di[idx - 1]
+    pc, mc = plus_di[idx], minus_di[idx]
+    if None in (pp, mp, pc, mc):
+        return False
+    return (mp <= pp) and (mc > pc)
 
 
 # ==============================================================================
@@ -675,31 +706,41 @@ class NSEScreenerApp(MDApp):
                     continue
 
                 valid_data = self._extract_closed_bars(payload, y_interval)
-                if len(valid_data) < 25:
+                if len(valid_data) < 35:
                     continue
 
                 times, highs, lows, prices, vols = zip(*valid_data)
-                sig_time = format_signal_time(times[-1], y_interval)
+                last_idx = len(prices) - 1
+                sig_time = format_signal_time(times[last_idx], y_interval)
 
                 lookback = min(20, len(vols) - 1)
                 avg_vol = sum(vols[-1 - lookback : -1]) / lookback
-                vol_ratio = (vols[-1] / avg_vol) if avg_vol > 0 else 0.0
+                vol_ratio = (vols[last_idx] / avg_vol) if avg_vol > 0 else 0.0
                 if vol_multiplier > 0 and vol_ratio < vol_multiplier:
                     continue
 
                 ema10 = calculate_ema(prices, 10)
-                ema21 = calculate_ema(prices, 21)
-                _, _, bb_low = calculate_bollinger_bands(prices, 20, 2.0)
+                ema30 = calculate_ema(prices, 30)
+                _, bb_mid, _ = calculate_bollinger_bands(prices, 20, 2.0)
                 plus_di, minus_di = calculate_dmi(highs, lows, prices, 14)
 
-                cur_p, prev_p = prices[-1], prices[-2]
-                cur_e10, cur_e21 = ema10[-1], ema21[-1]
-                cur_bb_l, prev_bb_l = bb_low[-1], bb_low[-2]
-                cur_plus, cur_minus = plus_di[-1], minus_di[-1]
-                prev_plus, prev_minus = plus_di[-2], minus_di[-2]
+                cur_p = prices[last_idx]
+                prev_p = prices[last_idx - 1]
+                cur_e10 = ema10[last_idx]
+                cur_e30 = ema30[last_idx]
 
-                if None in (cur_e10, cur_e21, cur_bb_l, prev_bb_l, cur_plus, cur_minus, prev_plus, prev_minus):
+                if None in (cur_e10, cur_e30, bb_mid[last_idx], plus_di[last_idx], minus_di[last_idx]):
                     continue
+
+                # EMA context/warning tag (informational, not blocking pure BB cross)
+                above_10 = cur_p > cur_e10
+                above_30 = cur_p > cur_e30
+                if above_10 and above_30:
+                    ema_tag = "WARN/OK: >10 & >30 EMA"
+                elif above_10 or above_30:
+                    ema_tag = "WARN: >10 or >30 EMA"
+                else:
+                    ema_tag = "WARN: <10 & <30 EMA"
 
                 if y_interval in ("1m", "5m"):
                     stock_pct_chg = compute_intraday_pct_change(times, prices)
@@ -716,39 +757,47 @@ class NSEScreenerApp(MDApp):
                     elif nifty_regime == "RED" and (vol_ratio < max(vol_multiplier, 2.2) or rs_diff < 2.5):
                         allow_buy = False
 
-                cmp_above_10 = cur_p > cur_e10
-                cmp_below_10 = cur_p < cur_e10
-                bull_ema = cmp_above_10 and (cur_e10 > cur_e21)
-                bear_ema = cmp_below_10 and (cur_e10 < cur_e21)
-                ema_tag = "UP 10>21" if bull_ema else ("DN 10<21" if bear_ema else "MIXED")
+                # Current candle BB Middle Cross
+                cur_bb_up = _bb_mid_cross_up_at(prices, bb_mid, last_idx)
+                cur_bb_dn = _bb_mid_cross_dn_at(prices, bb_mid, last_idx)
 
-                di_cross_up = (prev_plus <= prev_minus) and (cur_plus > cur_minus)
-                di_cross_dn = (prev_minus <= prev_plus) and (cur_minus > cur_plus)
-                di_state_bull = cur_plus > cur_minus
-                bb_snapback = (prev_p < prev_bb_l) and (cur_p > cur_bb_l)
-                ema_zone_low = max(cur_e10, cur_e21) * 1.002
-                ema_bounce = (lows[-1] <= ema_zone_low) and bull_ema
+                # Current candle DI Cross
+                cur_di_up = _di_cross_up_at(plus_di, minus_di, last_idx)
+                cur_di_dn = _di_cross_dn_at(plus_di, minus_di, last_idx)
 
-                if allow_buy and di_cross_up and cmp_above_10:
-                    if ema_bounce:
-                        setup_label = "BUY: DI Cross + 10/21 EMA Bounce"
-                    elif bull_ema:
-                        setup_label = "BUY: DI Cross (10>21 Aligned)"
+                # Prior 3 candles (idx - 3, idx - 2, idx - 1)
+                prev3_indices = [i for i in (last_idx - 3, last_idx - 2, last_idx - 1) if i >= 1]
+                prev3_di_up = any(_di_cross_up_at(plus_di, minus_di, i) for i in prev3_indices)
+                prev3_di_dn = any(_di_cross_dn_at(plus_di, minus_di, i) for i in prev3_indices)
+                prev3_bb_up = any(_bb_mid_cross_up_at(prices, bb_mid, i) for i in prev3_indices)
+                prev3_bb_dn = any(_bb_mid_cross_dn_at(prices, bb_mid, i) for i in prev3_indices)
+
+                if allow_buy and cur_bb_up:
+                    if prev3_di_up:
+                        setup_label = "BUY: BB Mid Cross + DI Up (<=3 bars)"
                     else:
-                        setup_label = "BUY: DI Cross (>10 EMA)"
+                        setup_label = "BUY: BB Mid Cross + Vol Spike"
                     buy_count += 1
                     self.add_result_card(short_sym, sig_time, cur_p, ema_tag, vol_ratio, setup_label, True)
 
-                elif allow_buy and bb_snapback and di_state_bull and cmp_above_10:
+                elif allow_buy and cur_di_up and prev3_bb_up:
                     buy_count += 1
                     self.add_result_card(
-                        short_sym, sig_time, cur_p, ema_tag, vol_ratio, "BUY: Lower BB Snapback (>10 EMA)", True
+                        short_sym, sig_time, cur_p, ema_tag, vol_ratio, "BUY: DI Cross + BB Mid Up (<=3 bars)", True
                     )
 
-                elif di_cross_dn and cmp_below_10:
+                elif cur_bb_dn:
+                    if prev3_di_dn:
+                        setup_label = "SELL: BB Mid Cross + DI Dn (<=3 bars)"
+                    else:
+                        setup_label = "SELL: BB Mid Cross + Vol Spike"
+                    sell_count += 1
+                    self.add_result_card(short_sym, sig_time, cur_p, ema_tag, vol_ratio, setup_label, False)
+
+                elif cur_di_dn and prev3_bb_dn:
                     sell_count += 1
                     self.add_result_card(
-                        short_sym, sig_time, cur_p, ema_tag, vol_ratio, "SELL: DI Cross Down (<10 EMA)", False
+                        short_sym, sig_time, cur_p, ema_tag, vol_ratio, "SELL: DI Cross + BB Mid Dn (<=3 bars)", False
                     )
 
                 time.sleep(0.05)
